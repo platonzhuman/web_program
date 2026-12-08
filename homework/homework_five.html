@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Сапёр</title>
+    <style>
+        *, *::before, *::after {
+            box-sizing: border-box;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            font-size: 16px;
+            font-family: Arial, Helvetica, sans-serif;
+        }
+
+        body {
+            background: #ffffff;
+            color: #333333;
+        }
+
+        .minesweeper {
+            padding: 24px;
+            display: inline-block;
+        }
+
+        .minesweeper h1 {
+            margin: 0 0 4px 0;
+            font-size: 20px;
+            color: #333333;
+        }
+
+        .minesweeper__hint {
+            margin: 0 0 12px 0;
+            font-size: 12px;
+            color: #777777;
+        }
+
+        .minesweeper__panel {
+            display: flex;
+            align-items: center;
+            gap: 18px;
+            margin-bottom: 12px;
+            font-size: 14px;
+            color: #555555;
+        }
+
+        .minesweeper__panel b {
+            color: #222222;
+        }
+
+        .minesweeper__restart {
+            margin-left: auto;
+            border: 1px solid #999999;
+            background: #ffffff;
+            color: #777777;
+            padding: 3px 12px;
+            border-radius: 12px;
+            font-size: 12px;
+            cursor: pointer;
+        }
+
+        .minesweeper__restart:hover {
+            background: #f3f3f3;
+        }
+
+        .map {
+            --width: 5;
+            display: inline-grid;
+            grid-template-columns: repeat(var(--width, 5), 1fr);
+            background: #999999;
+            padding: 1px;
+            grid-gap: 1px;
+        }
+
+        .map--ended .map__cell {
+            cursor: default;
+        }
+
+        .map__cell {
+            background: #dddddd;
+            font-size: 13px;
+            line-height: 13px;
+            width: 24px;
+            height: 24px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            user-select: none;
+            font-weight: bold;
+        }
+
+        .map__cell--open {
+            background: #ffffff;
+            cursor: default;
+        }
+
+        .map__cell--cursor {
+            outline: 2px solid #2b7cff;
+            outline-offset: -2px;
+        }
+
+        .map__cell--flagged::before {
+            content: '🚩';
+        }
+
+        .map__cell--mined {
+            background: #ffcdd2;
+        }
+
+        .map__cell--mined::before {
+            content: '💣';
+        }
+
+        .map__cell--self-mined {
+            background: #ef5350;
+        }
+
+        .map__cell--n1 { color: #1976d2; }
+        .map__cell--n2 { color: #388e3c; }
+        .map__cell--n3 { color: #d32f2f; }
+        .map__cell--n4 { color: #7b1fa2; }
+        .map__cell--n5 { color: #ff8f00; }
+        .map__cell--n6 { color: #00838f; }
+        .map__cell--n7 { color: #455a64; }
+        .map__cell--n8 { color: #000000; }
+
+        .result {
+            display: none;
+            margin-top: 12px;
+            font-size: 18px;
+            font-weight: bold;
+        }
+
+        .minesweeper--ended.minesweeper--win .result--win {
+            display: block;
+            color: #2e7d32;
+        }
+
+        .minesweeper--ended.minesweeper--lose .result--lose {
+            display: block;
+            color: #c62828;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="minesweeper">
+        <h1>Сапёр</h1>
+        <p class="minesweeper__hint">
+            ЛКМ — открыть, ПКМ — флаг. Клавиатура: стрелки, Space/Enter — открыть, Ctrl+Space — флаг.
+        </p>
+
+        <div class="minesweeper__panel">
+            <span>мин: <b class="minesweeper__mines">20</b></span>
+            <span>флагов: <b class="minesweeper__flags">0</b></span>
+            <button class="minesweeper__restart" onclick="location.reload()">заново</button>
+        </div>
+
+        <div class="minesweeper__map">
+            <div class="map"></div>
+        </div>
+
+        <div class="result result--win">Вы выиграли!</div>
+        <div class="result result--lose">Вы проиграли!</div>
+    </div>
+
+    <script>
+        (function () {
+            let width = 12;
+            let height = 12;
+            let mineCount = 20;
+            let gameStarted = false;
+            let gameStopped = false;
+
+            let appDiv = document.querySelector('.minesweeper');
+            let mapDiv = appDiv?.querySelector('.minesweeper__map .map');
+            let flagsInfo = appDiv?.querySelector('.minesweeper__flags');
+
+            if (!mapDiv) {
+                console.log('mapDiv not found');
+                return;
+            }
+
+            mapDiv.style.setProperty('--width', width);
+
+            let cells = [];
+            let mineMap = [];
+            let numberMap = [];
+
+            // создаём поле и сразу заполняем карты нулями
+            for (let y = 0; y < height; y++) {
+                let row = [];
+                mineMap[y] = [];
+                numberMap[y] = [];
+                for (let x = 0; x < width; x++) {
+                    let cell = document.createElement('div');
+                    cell.classList.add('map__cell');
+                    cell.x = x;
+                    cell.y = y;
+                    mapDiv.append(cell);
+                    row.push(cell);
+                    mineMap[y][x] = 0;
+                    numberMap[y][x] = 0;
+                }
+                cells.push(row);
+            }
+
+            let currentMineCount = 0;
+            let openCount = 0;
+
+            // мины ставим только после первого хода, клетку первого клика не минируем
+            function generateMines(notX, notY) {
+                while (currentMineCount < mineCount) {
+                    let x = Math.floor(Math.random() * width);
+                    let y = Math.floor(Math.random() * height);
+                    if (x === notX && y === notY) {
+                        continue;
+                    }
+                    if (!mineMap[y][x]) {
+                        currentMineCount++;
+                        mineMap[y][x] = 1;
+                    }
+                }
+                calcNumbers();
+            }
+
+            // считаем для каждой клетки число заминированных соседей
+            function calcNumbers() {
+                cells.forEach(row => row.forEach(cell => {
+                    let count = 0;
+                    for (let dy = -1; dy <= 1; dy++) {
+                        for (let dx = -1; dx <= 1; dx++) {
+                            if (!dx && !dy) {
+                                continue;
+                            }
+                            let x = cell.x + dx;
+                            let y = cell.y + dy;
+                            if (cells[y] && cells[y][x] && mineMap[y][x]) {
+                                count++;
+                            }
+                        }
+                    }
+                    numberMap[cell.y][cell.x] = count;
+                }));
+            }
+
+            function openCell(cell, autoopen) {
+                if (cell.classList.contains('map__cell--open')) {
+                    return;
+                }
+                if (cell.classList.contains('map__cell--flagged')) {
+                    return;
+                }
+
+                if (!gameStarted) {
+                    generateMines(cell.x, cell.y);
+                    gameStarted = true;
+                }
+
+                cell.classList.add('map__cell--open');
+
+                if (mineMap[cell.y][cell.x]) {
+                    if (!autoopen) {
+                        cell.classList.add('map__cell--self-mined');
+                        gameOver();
+                    }
+                    return;
+                }
+
+                openCount++;
+
+                if (numberMap[cell.y][cell.x]) {
+                    let number = numberMap[cell.y][cell.x];
+                    cell.textContent = number;
+                    cell.classList.add('map__cell--n' + number);
+                } else {
+                    openNeighbours(cell);
+                }
+
+                checkWin();
+            }
+
+            // открываем соседей пустой клетки, пока не упрёмся в цифры
+            function openNeighbours(cell) {
+                let cx = cell.x;
+                let cy = cell.y;
+
+                for (let dy = -1; dy <= 1; dy++) {
+                    for (let dx = -1; dx <= 1; dx++) {
+                        if (!dx && !dy) {
+                            continue;
+                        }
+                        let x = cx + dx;
+                        let y = cy + dy;
+                        if (cells[y] && cells[y][x]) {
+                            openCell(cells[y][x], true);
+                        }
+                    }
+                }
+            }
+
+            // победа, когда открыты все клетки без мин
+            function checkWin() {
+                let total = width * height;
+                if (openCount === total - mineCount) {
+                    gameWin();
+                }
+            }
+
+            function gameOver() {
+                gameStopped = true;
+                appDiv.classList.add('minesweeper--ended', 'minesweeper--lose');
+                mapDiv.classList.add('map--ended');
+                revealMines();
+            }
+
+            function gameWin() {
+                gameStopped = true;
+                appDiv.classList.add('minesweeper--ended', 'minesweeper--win');
+                mapDiv.classList.add('map--ended');
+
+                cells.forEach(row => row.forEach(cell => {
+                    if (mineMap[cell.y][cell.x] && !cell.classList.contains('map__cell--flagged')) {
+                        cell.classList.add('map__cell--flagged');
+                    }
+                }));
+
+                updateFlags();
+            }
+
+            function revealMines() {
+                cells.forEach(row => row.forEach(cell => {
+                    if (mineMap[cell.y][cell.x] && !cell.classList.contains('map__cell--flagged')) {
+                        cell.classList.add('map__cell--mined');
+                    }
+                }));
+            }
+
+            function toggleFlag(cell) {
+                if (gameStopped) {
+                    return;
+                }
+                if (cell.classList.contains('map__cell--open')) {
+                    return;
+                }
+                cell.classList.toggle('map__cell--flagged');
+                updateFlags();
+            }
+
+            function updateFlags() {
+                let count = 0;
+                cells.forEach(row => row.forEach(cell => {
+                    if (cell.classList.contains('map__cell--flagged')) {
+                        count++;
+                    }
+                }));
+                if (flagsInfo) {
+                    flagsInfo.textContent = count;
+                }
+            }
+
+            // курсор для игры с клавиатуры
+            let cursorX = 0;
+            let cursorY = 0;
+
+            function setCursor(x, y) {
+                if (x < 0 || y < 0 || x >= width || y >= height) {
+                    return;
+                }
+                cells[cursorY][cursorX].classList.remove('map__cell--cursor');
+                cursorX = x;
+                cursorY = y;
+                cells[cursorY][cursorX].classList.add('map__cell--cursor');
+            }
+
+            cells[0][0].classList.add('map__cell--cursor');
+
+            mapDiv.addEventListener('click', e => {
+                if (!e.target.classList.contains('map__cell')) {
+                    return;
+                }
+                if (gameStopped) {
+                    return;
+                }
+                let cell = e.target;
+                setCursor(cell.x, cell.y);
+                openCell(cell, false);
+            });
+
+            mapDiv.addEventListener('contextmenu', e => {
+                if (!e.target.classList.contains('map__cell')) {
+                    return;
+                }
+                e.preventDefault();
+                setCursor(e.target.x, e.target.y);
+                toggleFlag(e.target);
+            });
+
+            document.addEventListener('keydown', e => {
+                let key = e.key;
+
+                if (key === 'ArrowUp') {
+                    setCursor(cursorX, cursorY - 1);
+                    e.preventDefault();
+                } else if (key === 'ArrowDown') {
+                    setCursor(cursorX, cursorY + 1);
+                    e.preventDefault();
+                } else if (key === 'ArrowLeft') {
+                    setCursor(cursorX - 1, cursorY);
+                    e.preventDefault();
+                } else if (key === 'ArrowRight') {
+                    setCursor(cursorX + 1, cursorY);
+                    e.preventDefault();
+                } else if (key === ' ' || key === 'Enter') {
+                    e.preventDefault();
+                    if (gameStopped) {
+                        return;
+                    }
+                    let cell = cells[cursorY][cursorX];
+                    if (e.ctrlKey) {
+                        toggleFlag(cell);
+                    } else {
+                        openCell(cell, false);
+                    }
+                }
+            });
+        })();
+    </script>
+
+</body>
+</html>
